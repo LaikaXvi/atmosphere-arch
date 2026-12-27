@@ -146,3 +146,14 @@ jobs:
           name: atmosphere-arch-iso
           path: iso-out/*.iso
           retention-days: 14
+
+      - name: Publish rolling 'latest' GitHub Release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Atmosphere Arch Linux x86_64 (Latest)
+          make_latest: "true"
+          files: |
+            iso-out/*.iso
+            local-repo/*.pkg.tar.zst
