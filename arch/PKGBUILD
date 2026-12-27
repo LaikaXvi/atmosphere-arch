@@ -1,0 +1,58 @@
+# Maintainer: LaikaXvi <https://github.com/LaikaXvi>
+pkgname=atmosphere-node
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Atmosphere Linux x86_64 native agent runtime (agy, atmosphere-engine, llama-server, rpc-server, cloudflared)"
+arch=('x86_64')
+url="https://github.com/LaikaXvi/antigravity-android-node"
+license=('custom')
+depends=(
+  'glibc'
+  'gcc-libs'
+  'python'
+  'python-pip'
+  'ca-certificates'
+  'curl'
+  'jq'
+  'sqlite'
+  'zstd'
+  'ffmpeg'
+  'espeak-ng'
+)
+optdepends=(
+  'vulkan-icd-loader: Vulkan GPU acceleration for llama.cpp'
+  'ocl-icd: OpenCL GPU acceleration'
+  'cloudflared: distro-packaged cloudflared alternative'
+)
+source=('atmosphere-linux-x64.tar.xz')
+sha256sums=('SKIP')
+
+package() {
+  local src="$srcdir/atmosphere-linux-x64"
+
+  install -d "$pkgdir/usr/bin" "$pkgdir/usr/lib/atmosphere" "$pkgdir/usr/share/atmosphere"
+
+  if [[ -d "$src/bin" ]]; then
+    for bin in "$src/bin/"*; do
+      [[ -f "$bin" ]] || continue
+      install -m755 "$bin" "$pkgdir/usr/lib/atmosphere/$(basename "$bin")"
+    done
+  fi
+
+  if [[ -d "$src/lib" ]]; then
+    cp -a "$src/lib/"* "$pkgdir/usr/lib/atmosphere/"
+  fi
+
+  for name in agy atmosphere-engine llama-server ggml-rpc-server cloudflared; do
+    if [[ -f "$pkgdir/usr/lib/atmosphere/$name" ]]; then
+      cat > "$pkgdir/usr/bin/$name" <<EOF
+#!/usr/bin/env bash
+export LD_LIBRARY_PATH="/usr/lib/atmosphere\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
+exec "/usr/lib/atmosphere/$name" "\$@"
+EOF
+      chmod 755 "$pkgdir/usr/bin/$name"
+    fi
+  done
+
+  [[ -f "$src/manifest.json" ]] && install -m644 "$src/manifest.json" "$pkgdir/usr/share/atmosphere/manifest.json"
+}

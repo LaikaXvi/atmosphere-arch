@@ -1,0 +1,15 @@
+atmosphere-node
+python
+python-pip
+curl
+jq
+sqlite
+zstd
+ffmpeg
+espeak-ng
+git
+openssh
+networkmanager
+vim
+nano
+base-devel

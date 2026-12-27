@@ -1,0 +1,82 @@
+name: Build Atmosphere Arch Linux x86_64
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      build_iso:
+        description: "Also build a bootable archiso ISO"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux-x64:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Checkout antigravity-android-node (for atmosphere-engine)
+        uses: actions/checkout@v4
+        with:
+          repository: LaikaXvi/antigravity-android-node
+          path: vendor/antigravity-android-node
+          sparse-checkout: |
+            native/atmosphere-engine
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build git curl jq xz-utils
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Build Linux x86_64 Atmosphere binaries
+        env:
+          ANDROID_NODE_DIR: ${{ github.workspace }}/vendor/antigravity-android-node
+        run: |
+          chmod +x scripts/build-linux-x64.sh
+          ./scripts/build-linux-x64.sh
+
+      - name: Upload Linux x86_64 tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: atmosphere-linux-x64
+          path: dist/atmosphere-linux-x64.tar.xz
+
+  build-arch-pkg:
+    needs: build-linux-x64
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Linux x86_64 tarball
+        uses: actions/download-artifact@v4
+        with:
+          name: atmosphere-linux-x64
+          path: arch
+
+      - name: Build Arch package (.pkg.tar.zst)
+        run: |
+          useradd -m builder
+          chown -R builder:builder arch
+          su - builder -c "cd '$PWD/arch' && makepkg -f --nodeps --skipchecksums"
+          mkdir -p out
+          cp arch/*.pkg.tar.zst out/
+
+      - name: Upload Arch package
+        uses: actions/upload-artifact@v4
+        with:
+          name: atmosphere-node-arch-pkg
+          path: out/*.pkg.tar.zst

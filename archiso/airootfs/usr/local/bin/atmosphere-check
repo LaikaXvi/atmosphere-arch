@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Bootstraps the Atmosphere Arch Linux x86_64 environment on first run.
+mkdir -p "$HOME/.agents/transcripts" "$HOME/workspace"
+echo "Atmosphere Linux x86_64 binaries:"
+for b in agy atmosphere-engine llama-server ggml-rpc-server cloudflared; do
+  if command -v "$b" >/dev/null 2>&1; then
+    echo "  [ok] $b -> $(command -v "$b")"
+  else
+    echo "  [--] $b (not installed)"
+  fi
+done
