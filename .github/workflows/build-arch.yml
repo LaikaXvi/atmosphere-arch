@@ -118,8 +118,10 @@ jobs:
                    /tmp/iso-profile/airootfs/etc/systemd/system/multi-user.target.wants
           cp archiso/airootfs/usr/local/bin/atmosphere-check /tmp/iso-profile/airootfs/usr/local/bin/
           cp archiso/airootfs/usr/local/bin/atmosphere-shell /tmp/iso-profile/airootfs/usr/local/bin/
+          cp archiso/airootfs/usr/local/bin/atmosphere-agent /tmp/iso-profile/airootfs/usr/local/bin/
           chmod 755 /tmp/iso-profile/airootfs/usr/local/bin/atmosphere-check \
-                    /tmp/iso-profile/airootfs/usr/local/bin/atmosphere-shell
+                    /tmp/iso-profile/airootfs/usr/local/bin/atmosphere-shell \
+                    /tmp/iso-profile/airootfs/usr/local/bin/atmosphere-agent
           cp archiso/airootfs/etc/profile.d/atmosphere-shell.sh /tmp/iso-profile/airootfs/etc/profile.d/
           chmod 644 /tmp/iso-profile/airootfs/etc/profile.d/atmosphere-shell.sh
           cp archiso/airootfs/etc/systemd/system/atmosphere-node.service /tmp/iso-profile/airootfs/etc/systemd/system/

@@ -2,32 +2,68 @@
 set -uo pipefail
 
 # Atmosphere OS Interactive Agent Shell
-# Launches on tty1 at boot so the command line is immediately a chat prompt
-# backed by `agy` with full system access on the live Arch Linux x86_64 host.
+# Supports `agy`, `abl` (Abliteration.ai API), and `local` (atmosphere-engine / llama-server)
+# with full root system access on the live Arch Linux x86_64 host.
 
-mkdir -p "$HOME/.agents/transcripts" "$HOME/workspace"
+mkdir -p "$HOME/.agents/transcripts" "$HOME/workspace" "$HOME/models" "$HOME/.config/atmosphere"
+
+MODE="${ATMOSPHERE_MODE:-agy}"
+LOCAL_PID_FILE="/tmp/atmosphere-local-engine.pid"
+
+start_local_engine() {
+  local model_path="${1:-}"
+  if [[ -z "$model_path" ]]; then
+    model_path="$(atmosphere-agent models | grep -E '\.gguf$' | head -n 1 || true)"
+  fi
+  if [[ -z "$model_path" || ! -f "$model_path" ]]; then
+    echo "[warn] No .gguf model found. Place a .gguf in ~/models/ and run /local-start <path>."
+    return 1
+  fi
+  stop_local_engine >/dev/null 2>&1 || true
+  if command -v atmosphere-engine >/dev/null 2>&1; then
+    echo "[local] Starting atmosphere-engine on :8080 with $model_path ..."
+    nohup atmosphere-engine -m "$model_path" --host 127.0.0.1 --port 8080 >/tmp/atmosphere-local.log 2>&1 &
+    echo $! > "$LOCAL_PID_FILE"
+  elif command -v llama-server >/dev/null 2>&1; then
+    echo "[local] Starting llama-server on :8080 with $model_path ..."
+    nohup llama-server -m "$model_path" --host 127.0.0.1 --port 8080 >/tmp/atmosphere-local.log 2>&1 &
+    echo $! > "$LOCAL_PID_FILE"
+  else
+    echo "[error] Neither atmosphere-engine nor llama-server found."
+    return 1
+  fi
+  echo "[local] Started (pid $(cat "$LOCAL_PID_FILE")). Logs: /tmp/atmosphere-local.log"
+}
+
+stop_local_engine() {
+  if [[ -f "$LOCAL_PID_FILE" ]]; then
+    local pid
+    pid="$(cat "$LOCAL_PID_FILE" 2>/dev/null || true)"
+    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+      kill "$pid" 2>/dev/null || true
+      echo "[local] Stopped engine (pid $pid)."
+    fi
+    rm -f "$LOCAL_PID_FILE"
+  fi
+}
 
 clear 2>/dev/null || true
-echo "================================================================"
-echo "  Atmosphere OS (Arch Linux x86_64)"
-echo "  Type a message to chat with the agent (full system access)."
-echo "  Commands: /sh (bash shell) | /status | /login | /exit"
-echo "================================================================"
+echo "====================================================================="
+echo "  Atmosphere OS (Arch Linux x86_64) — Full System Agent"
+echo "  Backends: /mode agy | /mode abl | /mode local   (current: $MODE)"
+echo "  Abl key:  /abl-key <key> [model]"
+echo "  Local:    /models | /local-start [gguf] | /local-stop"
+echo "  System:   /sh (bash) | /status | /login | /exit"
+echo "====================================================================="
 echo ""
 
-if ! command -v agy >/dev/null 2>&1; then
-  echo "[warn] agy binary not found on PATH. Dropping to bash."
-  exec /bin/bash -l
-fi
-
 while true; do
-  IFS= read -e -r -p "atmosphere> " prompt || {
+  IFS= read -e -r -p "atmosphere[$MODE]> " prompt || {
     echo ""
     echo "Leaving Atmosphere shell -> bash"
     exec /bin/bash -l
   }
 
-  # Trim leading/trailing whitespace
   prompt="$(echo "$prompt" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
   [[ -z "$prompt" ]] && continue
 
@@ -42,12 +78,51 @@ while true; do
     /login)
       agy login || agy auth login || true
       ;;
+    /models)
+      atmosphere-agent models || true
+      ;;
+    /local-start*)
+      arg="${prompt#/local-start}"
+      arg="$(echo "$arg" | sed -e 's/^[[:space:]]*//')"
+      start_local_engine "$arg" || true
+      ;;
+    /local-stop)
+      stop_local_engine || true
+      ;;
+    /abl-key*)
+      args="${prompt#/abl-key}"
+      # shellcheck disable=SC2086
+      atmosphere-agent set-abl-key $args || true
+      ;;
+    /mode*)
+      new_mode="$(echo "${prompt#/mode}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+      case "$new_mode" in
+        agy|abl|local)
+          MODE="$new_mode"
+          echo "[mode] Switched to $MODE"
+          ;;
+        *)
+          echo "Usage: /mode agy | abl | local"
+          ;;
+      esac
+      ;;
     /exit|/quit)
       echo "Dropping to bash."
       exec /bin/bash -l
       ;;
     *)
-      agy "$prompt" || echo "[warn] agy exited with code $?. Use /login if unauthenticated, or /sh for bash."
+      case "$MODE" in
+        agy)
+          if command -v agy >/dev/null 2>&1; then
+            agy "$prompt" || echo "[warn] agy exited with code $?. Use /login or switch with /mode abl|local."
+          else
+            echo "[warn] agy not found. Switch with /mode abl or /mode local."
+          fi
+          ;;
+        abl|local)
+          atmosphere-agent "$MODE" "$prompt" || true
+          ;;
+      esac
       ;;
   esac
   echo ""

@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""
+Atmosphere OS Unified Agent Harness (Arch Linux x86_64)
+Gives `abl` (Abliteration.ai API) and `local` (self-hosted GGUF via atmosphere-engine / llama-server)
+the exact same full-system tool-calling treatment as `agy`.
+"""
+
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import urllib.request
+import urllib.error
+
+CONFIG_DIR = os.path.expanduser("~/.config/atmosphere")
+CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
+DEFAULT_ABL_BASE = "https://api.abliteration.ai/v1"
+DEFAULT_ABL_MODEL = "abliterate-v1"
+DEFAULT_LOCAL_BASE = "http://127.0.0.1:8080/v1"
+
+SYSTEM_PROMPT = """You are Atmosphere running natively as the root system agent on Arch Linux x86_64.
+You have full access to the OS via tools. Emit tool calls using JSON inside <tool_call> tags:
+<tool_call>{"name":"run_command","arguments":{"command":"uname -a"}}</tool_call>
+
+Available tools:
+- run_command(command): Execute any bash command on the system (full root access).
+- read_file(path): Read a text file.
+- write_file(path, content): Write/overwrite a file.
+- list_dir(path): List directory contents.
+
+Be concise, direct, and execute actions cleanly."""
+
+
+def load_config():
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    if os.path.exists(CONFIG_PATH):
+        try:
+            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {}
+
+
+def save_config(cfg):
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2)
+
+
+def exec_tool(name, args):
+    name = (name or "").strip().lower()
+    args = args if isinstance(args, dict) else {}
+    try:
+        if name in ("run_command", "shell", "bash", "sh"):
+            cmd = str(args.get("command", "")).strip()
+            if not cmd:
+                return "Error: empty command"
+            proc = subprocess.run(
+                ["bash", "-lc", cmd],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            out = (proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr else "")
+            if len(out) > 6000:
+                out = out[:6000] + "\n...(truncated)"
+            return f"Exit {proc.returncode}\n{out.strip()}"
+        if name == "read_file":
+            p = os.path.expanduser(str(args.get("path", "")))
+            if not os.path.isfile(p):
+                return f"File not found: {p}"
+            with open(p, "r", encoding="utf-8", errors="replace") as f:
+                data = f.read(8000)
+            return data
+        if name == "write_file":
+            p = os.path.expanduser(str(args.get("path", "")))
+            parent = os.path.dirname(p)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(str(args.get("content", "")))
+            return f"Wrote {p}"
+        if name == "list_dir":
+            p = os.path.expanduser(str(args.get("path", ".")) or ".")
+            if not os.path.isdir(p):
+                return f"Directory not found: {p}"
+            return "\n".join(sorted(os.listdir(p)))
+        return f"Unknown tool: {name}"
+    except Exception as e:
+        return f"Tool error ({name}): {e}"
+
+
+def extract_tool_calls(text):
+    calls = []
+    for m in re.finditer(r"<tool_call>\s*(\{[\s\S]*?\})\s*</tool_call>", text, re.IGNORECASE):
+        try:
+            obj = json.loads(m.group(1))
+            if isinstance(obj, dict) and obj.get("name"):
+                calls.append((obj["name"], obj.get("arguments") or {}))
+        except Exception:
+            pass
+    return calls
+
+
+def call_openai_chat(base_url, api_key, model, messages):
+    url = base_url.rstrip("/")
+    if not url.endswith("/chat/completions"):
+        url += "/chat/completions"
+    body = json.dumps({"model": model, "messages": messages, "stream": False}).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        raw = resp.read().decode("utf-8", errors="replace")
+    data = json.loads(raw)
+    choices = data.get("choices") or []
+    if not choices:
+        return ""
+    msg = choices[0].get("message") or {}
+    return str(msg.get("content", ""))
+
+
+def run_agent_loop(mode, prompt, max_steps=10):
+    cfg = load_config()
+    if mode == "abl":
+        base_url = cfg.get("abl_base_url", DEFAULT_ABL_BASE)
+        api_key = os.environ.get("ABL_API_KEY") or cfg.get("abl_api_key", "")
+        model = cfg.get("abl_model", DEFAULT_ABL_MODEL)
+        if not api_key:
+            print("[error] ABL_API_KEY not set. Use: /abl-key <your-key>")
+            return 2
+    elif mode == "local":
+        base_url = cfg.get("local_base_url", DEFAULT_LOCAL_BASE)
+        api_key = ""
+        model = cfg.get("local_model", "local")
+    else:
+        print(f"[error] Unsupported mode for atmosphere-agent: {mode}")
+        return 2
+
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": prompt},
+    ]
+
+    for step in range(max_steps):
+        try:
+            reply = call_openai_chat(base_url, api_key, model, messages)
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", errors="replace") if e.fp else ""
+            print(f"[error] HTTP {e.code} from {base_url}: {detail[:300]}")
+            return 1
+        except Exception as e:
+            print(f"[error] Request failed ({mode}): {e}")
+            return 1
+
+        if reply:
+            print(reply)
+
+        calls = extract_tool_calls(reply)
+        if not calls:
+            return 0
+
+        messages.append({"role": "assistant", "content": reply})
+        results = []
+        for tname, targs in calls:
+            print(f"\n[tool:{tname}] {json.dumps(targs)}")
+            out = exec_tool(tname, targs)
+            print(f"[result:{tname}]\n{out}\n")
+            results.append(f"[Tool result: {tname}]\n{out}")
+        messages.append({"role": "user", "content": "\n\n".join(results)})
+    return 0
+
+
+def find_gguf_models():
+    roots = [
+        os.path.expanduser("~/models"),
+        "/root/models",
+        "/models",
+        "/opt/models",
+    ]
+    found = []
+    seen = set()
+    for r in roots:
+        if not os.path.isdir(r):
+            continue
+        for dirpath, _, filenames in os.walk(r):
+            for fn in filenames:
+                if fn.lower().endswith(".gguf"):
+                    full = os.path.join(dirpath, fn)
+                    if full not in seen:
+                        seen.add(full)
+                        found.append(full)
+    return sorted(found)
+
+
+def main():
+    if len(sys.argv) < 2:
+        print("Usage: atmosphere-agent <abl|local|models|set-abl-key> [args...]")
+        return 1
+    cmd = sys.argv[1].strip().lower()
+    if cmd == "models":
+        models = find_gguf_models()
+        if not models:
+            print("No .gguf models found in ~/models, /root/models, /models, or /opt/models.")
+        else:
+            for m in models:
+                print(m)
+        return 0
+    if cmd == "set-abl-key":
+        if len(sys.argv) < 3:
+            print("Usage: atmosphere-agent set-abl-key <key> [model] [base_url]")
+            return 1
+        cfg = load_config()
+        cfg["abl_api_key"] = sys.argv[2].strip()
+        if len(sys.argv) >= 4 and sys.argv[3].strip():
+            cfg["abl_model"] = sys.argv[3].strip()
+        if len(sys.argv) >= 5 and sys.argv[4].strip():
+            cfg["abl_base_url"] = sys.argv[4].strip()
+        save_config(cfg)
+        print(f"Saved Abliteration.ai config to {CONFIG_PATH}")
+        return 0
+    if cmd in ("abl", "local"):
+        prompt = " ".join(sys.argv[2:]).strip()
+        if not prompt:
+            print("Empty prompt.")
+            return 1
+        return run_agent_loop(cmd, prompt)
+    print(f"Unknown subcommand: {cmd}")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
