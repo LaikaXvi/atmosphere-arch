@@ -80,3 +80,58 @@ jobs:
         with:
           name: atmosphere-node-arch-pkg
           path: out/*.pkg.tar.zst
+
+  build-arch-iso:
+    needs: build-arch-pkg
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+      options: --privileged
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Arch package
+        uses: actions/download-artifact@v4
+        with:
+          name: atmosphere-node-arch-pkg
+          path: local-repo
+
+      - name: Install archiso and build bootable ISO
+        run: |
+          set -euo pipefail
+          pacman -Sy --noconfirm archiso
+
+          # Build local pacman repo containing atmosphere-node
+          repo-add "$PWD/local-repo/atmosphere.db.tar.gz" "$PWD"/local-repo/*.pkg.tar.zst
+
+          # Clone releng profile
+          mkdir -p /tmp/iso-profile /tmp/archiso-work iso-out
+          cp -r /usr/share/archiso/configs/releng/* /tmp/iso-profile/
+
+          # Append Atmosphere packages
+          cat archiso/packages.extra.x86_64 >> /tmp/iso-profile/packages.x86_64
+
+          # Overlay atmosphere-check helper
+          mkdir -p /tmp/iso-profile/airootfs/usr/local/bin
+          cp archiso/airootfs/usr/local/bin/atmosphere-check /tmp/iso-profile/airootfs/usr/local/bin/
+          chmod 755 /tmp/iso-profile/airootfs/usr/local/bin/atmosphere-check
+
+          # Register local repo in profile's pacman.conf
+          cat >> /tmp/iso-profile/pacman.conf <<EOF
+
+          [atmosphere]
+          SigLevel = Optional TrustAll
+          Server = file://$PWD/local-repo
+          EOF
+
+          # Build ISO
+          mkarchiso -v -w /tmp/archiso-work -o "$PWD/iso-out" /tmp/iso-profile
+          ls -lh "$PWD/iso-out"
+
+      - name: Upload bootable Arch ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: atmosphere-arch-iso
+          path: iso-out/*.iso
+          retention-days: 14
