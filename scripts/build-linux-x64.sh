@@ -9,7 +9,7 @@ BUILD_TMP="${BUILD_TMP:-/tmp/atmosphere-x64-build}"
 mkdir -p "$OUT_DIR/bin" "$OUT_DIR/lib" "$BUILD_TMP"
 
 echo "==> [1/4] Fetching official Linux x64 agy binary..."
-MANIFEST="$(curl -fsSL "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_x64.json")"
+MANIFEST="$(curl -fsSL "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json")"
 AGY_VER="$(echo "$MANIFEST" | jq -r '.version')"
 AGY_URL="$(echo "$MANIFEST" | jq -r '.url')"
 AGY_SHA512="$(echo "$MANIFEST" | jq -r '.sha512')"
