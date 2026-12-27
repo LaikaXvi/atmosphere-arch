@@ -112,10 +112,19 @@ jobs:
           # Append Atmosphere packages
           cat archiso/packages.extra.x86_64 >> /tmp/iso-profile/packages.x86_64
 
-          # Overlay atmosphere-check helper
-          mkdir -p /tmp/iso-profile/airootfs/usr/local/bin
+          # Overlay Atmosphere helpers, boot-to-agent shell, and systemd unit
+          mkdir -p /tmp/iso-profile/airootfs/usr/local/bin \
+                   /tmp/iso-profile/airootfs/etc/profile.d \
+                   /tmp/iso-profile/airootfs/etc/systemd/system/multi-user.target.wants
           cp archiso/airootfs/usr/local/bin/atmosphere-check /tmp/iso-profile/airootfs/usr/local/bin/
-          chmod 755 /tmp/iso-profile/airootfs/usr/local/bin/atmosphere-check
+          cp archiso/airootfs/usr/local/bin/atmosphere-shell /tmp/iso-profile/airootfs/usr/local/bin/
+          chmod 755 /tmp/iso-profile/airootfs/usr/local/bin/atmosphere-check \
+                    /tmp/iso-profile/airootfs/usr/local/bin/atmosphere-shell
+          cp archiso/airootfs/etc/profile.d/atmosphere-shell.sh /tmp/iso-profile/airootfs/etc/profile.d/
+          chmod 644 /tmp/iso-profile/airootfs/etc/profile.d/atmosphere-shell.sh
+          cp archiso/airootfs/etc/systemd/system/atmosphere-node.service /tmp/iso-profile/airootfs/etc/systemd/system/
+          ln -sf /etc/systemd/system/atmosphere-node.service \
+            /tmp/iso-profile/airootfs/etc/systemd/system/multi-user.target.wants/atmosphere-node.service
 
           # Register local repo in profile's pacman.conf
           cat >> /tmp/iso-profile/pacman.conf <<EOF

@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+# Atmosphere OS Interactive Agent Shell
+# Launches on tty1 at boot so the command line is immediately a chat prompt
+# backed by `agy` with full system access on the live Arch Linux x86_64 host.
+
+mkdir -p "$HOME/.agents/transcripts" "$HOME/workspace"
+
+clear 2>/dev/null || true
+echo "================================================================"
+echo "  Atmosphere OS (Arch Linux x86_64)"
+echo "  Type a message to chat with the agent (full system access)."
+echo "  Commands: /sh (bash shell) | /status | /login | /exit"
+echo "================================================================"
+echo ""
+
+if ! command -v agy >/dev/null 2>&1; then
+  echo "[warn] agy binary not found on PATH. Dropping to bash."
+  exec /bin/bash -l
+fi
+
+while true; do
+  IFS= read -e -r -p "atmosphere> " prompt || {
+    echo ""
+    echo "Leaving Atmosphere shell -> bash"
+    exec /bin/bash -l
+  }
+
+  # Trim leading/trailing whitespace
+  prompt="$(echo "$prompt" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+  [[ -z "$prompt" ]] && continue
+
+  case "$prompt" in
+    /sh|/bash)
+      echo "[shell] Type 'exit' to return to Atmosphere prompt."
+      /bin/bash
+      ;;
+    /status)
+      atmosphere-check || true
+      ;;
+    /login)
+      agy login || agy auth login || true
+      ;;
+    /exit|/quit)
+      echo "Dropping to bash."
+      exec /bin/bash -l
+      ;;
+    *)
+      agy "$prompt" || echo "[warn] agy exited with code $?. Use /login if unauthenticated, or /sh for bash."
+      ;;
+  esac
+  echo ""
+done
