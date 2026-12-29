@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Atmosphere OS Bare-Metal Installer
+# Usage:
+#   curl -fsSL https://raw.githubusercontent.com/LaikaXvi/atmosphere-arch/main/scripts/atmosphere-install | sudo bash
+#   or:
+#   sudo ./atmosphere-install /mnt   (installs into a mounted live chroot target)
+#   sudo ./atmosphere-install /      (installs directly on the current Arch system)
+
+REPO="LaikaXvi/atmosphere-arch"
+RAW_BASE="https://raw.githubusercontent.com/$REPO/main/archiso/airootfs"
+TARGET="${1:-}"
+
+if [[ -z "$TARGET" ]]; then
+  if mountpoint -q /mnt 2>/dev/null; then
+    TARGET="/mnt"
+  else
+    TARGET="/"
+  fi
+fi
+TARGET="${TARGET%/}"
+[[ -z "$TARGET" ]] && TARGET="/"
+
+if [[ $EUID -ne 0 ]]; then
+  echo "[error] Please run as root (sudo)."
+  exit 1
+fi
+
+echo "==> Installing Atmosphere into target: $TARGET"
+TMP_DIR="$(mktemp -d /tmp/atmosphere-install.XXXXXX)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+# 1. Obtain atmosphere-node-*.pkg.tar.zst
+PKG_FILE=""
+if ls /opt/atmosphere/atmosphere-node-*.pkg.tar.zst >/dev/null 2>&1; then
+  PKG_FILE="$(ls /opt/atmosphere/atmosphere-node-*.pkg.tar.zst | head -n 1)"
+  echo "==> Using local package: $PKG_FILE"
+else
+  echo "==> Fetching latest atmosphere-node package from GitHub Releases..."
+  PKG_URL="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
+    | grep -oE '"browser_download_url":[[:space:]]*"[^"]*atmosphere-node-[^"]*\.pkg\.tar\.zst"' \
+    | head -n 1 \
+    | sed -E 's/.*"([^"]+)"/\1/')"
+  if [[ -z "$PKG_URL" ]]; then
+    echo "[error] Could not find atmosphere-node-*.pkg.tar.zst in latest release."
+    exit 1
+  fi
+  PKG_FILE="$TMP_DIR/$(basename "$PKG_URL")"
+  curl -fsSL "$PKG_URL" -o "$PKG_FILE"
+fi
+
+# 2. Install Arch package
+if [[ "$TARGET" == "/" ]]; then
+  pacman -U --noconfirm "$PKG_FILE"
+else
+  mkdir -p "$TARGET/var/cache/pacman/pkg"
+  cp "$PKG_FILE" "$TARGET/tmp/"
+  arch-chroot "$TARGET" pacman -U --noconfirm "/tmp/$(basename "$PKG_FILE")"
+  rm -f "$TARGET/tmp/$(basename "$PKG_FILE")"
+fi
+
+# 3. Install helper scripts, tty1 auto-shell, and systemd unit
+install_asset() {
+  local rel="$1"
+  local mode="$2"
+  local dst="$TARGET/$rel"
+  mkdir -p "$(dirname "$dst")"
+  if [[ "$TARGET" != "/" && -f "/$rel" ]]; then
+    cp "/$rel" "$dst"
+  else
+    curl -fsSL "$RAW_BASE/$rel" -o "$dst"
+  fi
+  chmod "$mode" "$dst"
+}
+
+echo "==> Installing Atmosphere shell, agent harness, and systemd service..."
+install_asset "usr/local/bin/atmosphere-check" 755
+install_asset "usr/local/bin/atmosphere-shell" 755
+install_asset "usr/local/bin/atmosphere-agent" 755
+install_asset "etc/profile.d/atmosphere-shell.sh" 644
+install_asset "etc/systemd/system/atmosphere-node.service" 644
+
+# 4. Enable systemd service
+if [[ "$TARGET" == "/" ]]; then
+  systemctl enable atmosphere-node.service || true
+else
+  arch-chroot "$TARGET" systemctl enable atmosphere-node.service || true
+fi
+
+echo "==> Done! Atmosphere is installed into $TARGET."
+echo "    On next boot, tty1 will launch the Atmosphere agent prompt."
+echo "    Commands: /mode agy|abl|local | /abl-key <key> | /models | /local-start | /sh"
